@@ -1,14 +1,15 @@
 import ExcelJS from "exceljs";
+import { looksLikeHeader, rowText } from "./table.js";
 import type { Extractor, ExtractedChunk } from "./types.js";
 
 function cellValueToText(value: ExcelJS.CellValue): string {
   if (value === null || value === undefined) return "";
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
   if (typeof value === "object") {
     const v = value as unknown as Record<string, unknown>;
-    if (typeof v.text === "string") return v.text;
+    if (typeof v.text === "string" && typeof v.hyperlink !== "string") return v.text;
     if (Array.isArray(v.richText)) {
       return v.richText
         .map((r) =>
@@ -42,20 +43,31 @@ export const xlsxExtractor: Extractor = {
     await workbook.xlsx.readFile(filePath);
     const chunks: ExtractedChunk[] = [];
     workbook.eachSheet((sheet) => {
+      let header: string[] | null = null;
+      let headerDecided = false;
       sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-        const parts: string[] = [];
-        row.eachCell({ includeEmpty: false }, (cell) => {
-          const t = cellValueToText(cell.value);
-          if (t) parts.push(t);
+        const cells: string[] = [];
+        let firstCol = 0;
+        row.eachCell({ includeEmpty: false }, (cell, col) => {
+          const t = cellValueToText(cell.value).replace(/\s+/g, " ").trim();
+          if (!t) return;
+          if (!firstCol) firstCol = col;
+          cells[col - 1] = t;
         });
-        if (parts.length === 0) return;
+        const dense = Array.from(cells, (c) => c ?? "");
+        if (dense.every((c) => !c)) return;
+        const isHeader = !headerDecided && looksLikeHeader(dense);
+        if (isHeader) {
+          header = dense;
+          headerDecided = true;
+        } else if (!headerDecided && dense.filter(Boolean).length >= 2) {
+          // First multi-cell row is data, so this sheet has no header row.
+          headerDecided = true;
+        }
+        const colLetter = sheet.getColumn(firstCol || 1).letter;
         chunks.push({
-          text: parts.join("\t"),
-          location: {
-            kind: "xlsx",
-            sheet: sheet.name,
-            cell: `A${rowNumber}`,
-          },
+          text: isHeader ? dense.filter(Boolean).join(" / ") : rowText(header, dense),
+          location: { kind: "xlsx", sheet: sheet.name, cell: `${colLetter}${rowNumber}`, row: rowNumber },
         });
       });
     });

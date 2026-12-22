@@ -1,5 +1,28 @@
 import { readFile } from "node:fs/promises";
+import { HeadingTrail } from "./headings.js";
 import type { Extractor, ExtractedChunk } from "./types.js";
+
+const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+
+export function markdownChunks(raw: string): ExtractedChunk[] {
+  const lines = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+  const trail = new HeadingTrail();
+  const chunks: ExtractedChunk[] = [];
+  let inFence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+    const h = inFence ? null : line.match(HEADING);
+    if (h) trail.push(h[1]!.length, h[2]!);
+    if (line.trim() === "") continue;
+    const heading = trail.current();
+    chunks.push({
+      text: line,
+      location: heading ? { kind: "md", line: i + 1, heading } : { kind: "md", line: i + 1 },
+    });
+  }
+  return chunks;
+}
 
 export const markdownExtractor: Extractor = {
   kind: "md",
@@ -9,18 +32,6 @@ export const markdownExtractor: Extractor = {
   },
 
   async extract(filePath: string): Promise<ExtractedChunk[]> {
-    const raw = await readFile(filePath, "utf8");
-    const normalized = raw.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
-    const lines = normalized.split("\n");
-    const chunks: ExtractedChunk[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i] ?? "";
-      if (line.trim() === "") continue;
-      chunks.push({
-        text: line,
-        location: { kind: "md", line: i + 1 },
-      });
-    }
-    return chunks;
+    return markdownChunks(await readFile(filePath, "utf8"));
   },
 };

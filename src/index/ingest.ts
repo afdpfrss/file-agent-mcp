@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ExtractedChunk } from "../extractors/types.js";
 import { findExtractor } from "../extractors/index.js";
 import { log } from "../util/logger.js";
+import { normalizeText } from "../util/text.js";
 import { pathHasIgnoredSegment, toRelativePosix } from "../util/paths.js";
 import type { IndexDB } from "./db.js";
 
@@ -27,7 +28,7 @@ export class Ingester {
       (fileId: number, chunks: ExtractedChunk[]) => {
         db.deleteChunksOfFile(fileId);
         for (const c of chunks) {
-          db.insertChunk(fileId, c.text, JSON.stringify(c.location));
+          db.insertChunk(fileId, normalizeText(c.text), JSON.stringify(c.location));
         }
       },
     );
@@ -53,7 +54,6 @@ export class Ingester {
         else if (result === "unchanged") stats.unchanged++;
       } catch (err) {
         stats.failed++;
-        log.warn(`ingest failed ${rel}: ${(err as Error).message}`);
       }
     });
     for (const row of this.db.listAllFiles()) {
@@ -62,6 +62,10 @@ export class Ingester {
         stats.removed++;
       }
     }
+    for (const f of this.db.listFailures()) {
+      if (!seen.has(f.path)) this.db.clearFailure(f.path);
+    }
+    this.db.setMeta("last_scan", JSON.stringify({ at: new Date().toISOString(), ...stats }));
     return stats;
   }
 
@@ -78,7 +82,16 @@ export class Ingester {
     if (existing && existing.mtime === mtime && existing.size === size) {
       return "unchanged";
     }
-    const chunks = await extractor.extract(absPath);
+    let chunks: ExtractedChunk[];
+    try {
+      chunks = await extractor.extract(absPath);
+    } catch (err) {
+      const msg = (err as Error).message;
+      this.db.recordFailure(relPath, msg);
+      log.warn(`ingest failed ${relPath}: ${msg}`);
+      throw err;
+    }
+    this.db.clearFailure(relPath);
     if (existing) {
       this.db.updateFileMeta(existing.id, mtime, size);
       this.replaceChunks(existing.id, chunks);
@@ -95,6 +108,7 @@ export class Ingester {
   }
 
   removeFileByRel(relPath: string): boolean {
+    this.db.clearFailure(relPath);
     const existing = this.db.getFileByPath(relPath);
     if (!existing) return false;
     this.db.deleteFile(existing.id);

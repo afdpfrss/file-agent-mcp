@@ -19,6 +19,13 @@ CREATE TABLE IF NOT EXISTS files (
 
 CREATE INDEX IF NOT EXISTS idx_files_kind ON files(kind);
 
+-- Files that could not be read on the last attempt (removed on success).
+CREATE TABLE IF NOT EXISTS failures (
+  path TEXT PRIMARY KEY,
+  error TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
   text,
   file_id UNINDEXED,
@@ -27,4 +34,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
 );
 `;
 
-export const SCHEMA_VERSION = "1";
+// v2: heading / row info in locations, csv + txt kinds, failures table.
+// A version change drops the index so it is rebuilt from the files.
+export const SCHEMA_VERSION = "2";

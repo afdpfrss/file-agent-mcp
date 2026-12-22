@@ -22,15 +22,15 @@ test("markdownExtractor splits per line, skips blanks, 1-indexed", async () => {
   assert.equal(chunks.length, 3);
   assert.deepEqual(chunks[0], {
     text: "# Hello",
-    location: { kind: "md", line: 1 },
+    location: { kind: "md", line: 1, heading: "Hello" },
   });
   assert.deepEqual(chunks[1], {
     text: "World 世界",
-    location: { kind: "md", line: 3 },
+    location: { kind: "md", line: 3, heading: "Hello" },
   });
   assert.deepEqual(chunks[2], {
     text: "foo",
-    location: { kind: "md", line: 6 },
+    location: { kind: "md", line: 6, heading: "Hello" },
   });
 });
 

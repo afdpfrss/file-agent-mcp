@@ -21,9 +21,41 @@ export class IndexDB {
     this.db.pragma("foreign_keys = ON");
     this.assertFts5Trigram();
     this.db.exec(SCHEMA);
+    if (this.getMeta("schema_version") !== SCHEMA_VERSION) {
+      // Older index layout: drop and rebuild from the files on the next scan.
+      this.db.exec("DROP TABLE IF EXISTS chunks_fts; DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS failures;");
+      this.db.exec(SCHEMA);
+    }
+    this.setMeta("schema_version", SCHEMA_VERSION);
+  }
+
+  getMeta(key: string): string | undefined {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
+      | { value: string }
+      | undefined;
+    return row?.value;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value);
+  }
+
+  recordFailure(path: string, error: string): void {
     this.db
-      .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
-      .run("schema_version", SCHEMA_VERSION);
+      .prepare("INSERT OR REPLACE INTO failures (path, error, at) VALUES (?, ?, ?)")
+      .run(path, error.slice(0, 500), Date.now());
+  }
+
+  clearFailure(path: string): void {
+    this.db.prepare("DELETE FROM failures WHERE path = ?").run(path);
+  }
+
+  listFailures(): Array<{ path: string; error: string; at: number }> {
+    return this.db.prepare("SELECT path, error, at FROM failures ORDER BY path").all() as Array<{
+      path: string;
+      error: string;
+      at: number;
+    }>;
   }
 
   private assertFts5Trigram(): void {

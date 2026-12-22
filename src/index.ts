@@ -5,19 +5,25 @@ import { parseArgs } from "node:util";
 import { IndexDB } from "./index/db.js";
 import { Ingester } from "./index/ingest.js";
 import { Watcher } from "./index/watcher.js";
-import { runMcpServer } from "./server.js";
+import { callTool, runMcpServer } from "./server.js";
+import { PKG_VERSION } from "./version.js";
 import { log } from "./util/logger.js";
 
-const PKG_VERSION = "0.1.0";
 
-const HELP = `file-agent-mcp <root-path>
+const HELP = `file-agent-mcp <root-path>                 Start the MCP server (stdio)
+file-agent-mcp search <root-path> <query>  Search once from the terminal and exit
+file-agent-mcp status <root-path>          Show what is indexed and exit
 
-  MCP server for full-text search across local files (Markdown / DOCX / XLSX / PDF).
+  Keyword search across local files (Markdown / TXT / DOCX / XLSX / CSV / PDF),
+  for Claude and other MCP clients.
 
 Options:
   --db-path <path>     Override DB location
                        (default: <root>/.file-agent-mcp/index.db)
   --no-watch           One-shot index build; skip live file watching.
+  --kinds md,pdf       (search) Restrict to these kinds.
+  --limit <n>          (search) Maximum hits, default 10.
+  --any                (search) Match any keyword instead of all.
   --version            Print version and exit.
   --help               Print this help and exit.
 
@@ -32,6 +38,9 @@ async function main(): Promise<void> {
     options: {
       "db-path": { type: "string" },
       "no-watch": { type: "boolean", default: false },
+      kinds: { type: "string" },
+      limit: { type: "string" },
+      any: { type: "boolean", default: false },
       version: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
@@ -46,7 +55,10 @@ async function main(): Promise<void> {
     return;
   }
 
-  const rootArg = parsed.positionals[0] ?? process.env.FILE_AGENT_ROOT;
+  const command =
+    parsed.positionals[0] === "search" || parsed.positionals[0] === "status" ? parsed.positionals[0] : null;
+  const positionals = command ? parsed.positionals.slice(1) : parsed.positionals;
+  const rootArg = positionals[0] ?? process.env.FILE_AGENT_ROOT;
   if (!rootArg) {
     process.stderr.write("error: <root-path> is required\n\n");
     process.stderr.write(HELP);
@@ -73,6 +85,22 @@ async function main(): Promise<void> {
     `scan done in ${Date.now() - t0}ms ` +
       `(+${stats.added} ~${stats.updated} =${stats.unchanged} -${stats.removed} !${stats.failed})`,
   );
+
+  if (command) {
+    const args =
+      command === "search"
+        ? {
+            query: positionals.slice(1).join(" "),
+            limit: parsed.values.limit ? Number(parsed.values.limit) : 10,
+            match: parsed.values.any ? "any" : "all",
+            ...(parsed.values.kinds ? { kinds: parsed.values.kinds.split(",") } : {}),
+          }
+        : {};
+    const res = await callTool(db, command === "search" ? "search_files" : "index_status", args);
+    process.stdout.write(`${res.content[0]?.text ?? ""}\n`);
+    db.close();
+    process.exit(res.isError ? 1 : 0);
+  }
 
   let watcher: Watcher | null = null;
   if (!parsed.values["no-watch"]) {
